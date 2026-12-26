@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Taskbridge · Project board</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#24221f;background:#f6f4ed;font:1rem/1.55 system-ui,sans-serif}main{width:min(94%,68rem);margin:auto;padding:clamp(1rem,4vw,4rem) 0}h1,h2,p{margin:0 0 1rem}h1{font:normal clamp(2.4rem,6vw,5rem)/1.05 Georgia,serif;letter-spacing:-.045em}a{color:inherit;text-underline-offset:.25em}input,select,button{font:inherit;padding:.8rem;border-radius:.55rem;border:1px solid #abaea7;background:white;color:inherit;max-width:100%;min-width:0}button{cursor:pointer}button:hover{filter:brightness(.93)}:focus-visible{outline:3px solid #bc632b;outline-offset:3px}img{max-width:100%;height:auto}small{font-weight:650;letter-spacing:.12em;text-transform:uppercase}
+body{color:#263b37;background:#f4f4ef}header{padding:1rem 0}h1{font-family:system-ui;font-weight:600;margin:.6rem 0}progress{accent-color:#275846;width:min(22rem,100%)}form{display:grid;gap:1rem}#create{grid-template-columns:1fr auto auto;align-items:end}input,select{width:100%;display:block;margin-top:.3rem}label,small,#storage{font-size:.85rem}button{background:#204d40;color:white;border-color:transparent}section{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1rem}article{border-radius:1rem;background:#e6e8e3;padding:1rem}h2{font-size:1rem}h2:before{content:'';display:inline-block;width:.65rem;height:.65rem;border-radius:50%;background:#6e7783;margin-right:.6rem}article:nth-child(2) h2:before{background:#a7581e}article:last-child h2:before{background:#287257}div,dialog{background:white;padding:1rem;border:1px solid #dde0d9;border-radius:.8rem;margin-bottom:.75rem;overflow-wrap:anywhere}dialog{margin:auto;width:min(26rem,92%)}dialog::backdrop{background:#12221e77}div button,#cancel{background:white;color:#364743;padding:.55rem .6rem;text-decoration:underline}div button:last-child,.late{color:#9c3d20}select{font-size:.9rem}time{display:block;margin-bottom:1rem;font-size:.88rem}label{min-width:0}@media(max-width:760px){section,#create{grid-template-columns:100%}}
+</style></head>
+<body><main><header><small>Taskbridge / Personal workspace</small><h1>Project board</h1><p id="stats" role="status"></p><progress aria-label="Completion"></progress></header>
+<form id="create"><label>Task<input required maxlength="140" name="task" placeholder="What needs doing?"></label><label>Due date<input name="due" type="date"></label><button>Add task</button></form>
+<p id="storage">Saved in this browser</p><section id="board"></section>
+<dialog><form id="edit"><h2>Edit task</h2><label>Task<input required name="task" maxlength="140"></label><label>Due date<input type="date" name="due"></label><button>Save changes</button> <button type="button" id="cancel">Cancel</button></form></dialog></main>
+<script>
+const find=s=>document.querySelector(s);
+const board=find('#board'), create=find('#create'), edit=find('#edit'), dialog=find('dialog');
+const lanes=['To do','In progress','Done'], key='taskbridge.v1';
+let tasks=[], current, writable=true;
+try {
+ const rows=JSON.parse(localStorage.getItem(key)||'[]');
+ if(!Array.isArray(rows)||rows.some(t=>!t||typeof t.title!=='string'||typeof t.due!=='string'||!lanes.includes(t.lane))) throw Error();
+ tasks=rows;
+} catch { writable=false; }
+function node(tag,label){
+ const el=document.createElement(tag);
+ el.textContent=label;
+ return el;
+}
+function save(){
+ if(writable) try {localStorage.setItem(key,JSON.stringify(tasks));} catch {writable=false;}
+ render();
+}
+function render(){
+ if(!writable)find('#storage').textContent='Storage unavailable. Changes will last until you reload this tab.';
+ const done=tasks.filter(t=>t.lane==='Done').length;
+ find('#stats').textContent=tasks.length?done+' of '+tasks.length+' tasks completed':'Add a task to get started.';
+ find('progress').max=tasks.length||1;
+ find('progress').value=done;
+ board.replaceChildren();
+ for(const lane of lanes){
+  const column=node('article','');
+  const rows=tasks.filter(t=>t.lane===lane);
+  column.append(node('h2',lane+' · '+rows.length));
+  if(!rows.length)column.append(node('p','No tasks'));
+  for(const task of rows){
+   const card=node('div','');
+   card.append(node('p',task.title));
+   if(task.due){
+    const date=new Date(task.due+'T00:00:00');
+    const late=lane!=='Done' && date<new Date().setHours(0,0,0,0);
+    const time=node('time',(late?'Overdue · ':'Due ')+date.toLocaleDateString());
+    time.dateTime=task.due;
+    if(late)time.className='late';
+    card.append(time);
+   }
+   const move=node('select','');
+   move.setAttribute('aria-label','Status for '+task.title);
+   for(const option of lanes)move.add(new Option(option,option,false,option===lane));
+   move.onchange=()=>{task.lane=move.value;save();taskControl(task)?.focus()};
+   const change=node('button','Edit'), remove=node('button','Delete');
+   change.onclick=()=>{current=task;edit.task.value=task.title;edit.due.value=task.due;dialog.showModal()};
+   remove.onclick=()=>{if(confirm('Delete “'+task.title+'”?')){tasks=tasks.filter(t=>t!==task);save();create.task.focus()}};
+   card.append(move,change,remove);
+   column.append(card);
+  }
+  board.append(column);
+ }
+}
+function taskControl(task){
+ const column=board.children[lanes.indexOf(task.lane)];
+ return column.querySelectorAll('select')[tasks.filter(t=>t.lane===task.lane).indexOf(task)];
+}
+for(const form of [create,edit]){
+ form.task.oninput=()=>form.task.setCustomValidity('');
+ form.onsubmit=event=>{
+  event.preventDefault();
+  const title=form.task.value.trim(),due=form.due.value;
+  if(!title){form.task.setCustomValidity('Enter a task.');form.task.reportValidity();return}
+  if(form===create){tasks.push({title,due,lane:lanes[0]});form.reset()}
+  else{Object.assign(current,{title,due});dialog.close()}
+  save();
+  (form===create?create.task:taskControl(current)).focus();
+ };
+}
+dialog.onclose=()=>edit.task.setCustomValidity('');
+find('#cancel').onclick=()=>dialog.close();
+render();
+</script>
+</body></html>
